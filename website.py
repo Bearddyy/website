@@ -1,6 +1,7 @@
 """Flask app for the personal website: pages, images, and AI benchmark charts."""
 
 import csv
+import hashlib
 import hmac
 import io
 import os
@@ -11,6 +12,7 @@ import requests
 from flask import (
     Flask,
     jsonify,
+    make_response,
     render_template,
     request,
     send_file,
@@ -58,6 +60,16 @@ ALLOWED_UPLOAD_FORMATS: frozenset[str] = frozenset(
 PHOTO_ID_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 app.config["MAX_CONTENT_LENGTH"] = UPLOAD_MAX_BYTES
+
+# Tithe map: the page is hidden from the public. Access is granted by a
+# secret key that lives only in the server environment (same rule as the
+# photo upload key: the repo is public, so it must never appear in source).
+# Visiting /projects/tithe-map?key=<secret> sets a long-lived cookie, which
+# also authorises the iframe viewer and the lazy-loaded full-res scan.
+TITHE_KEY_ENV = "TITHE_MAP_KEY"
+TITHE_COOKIE = "tithe_access"
+TITHE_COOKIE_MAX_AGE = 60 * 60 * 24 * 365  # one year
+TITHE_MAP_PATH = "/projects/tithe-map"
 
 # Benchmark CSV column -> (chart title, axis label) for each metric chart.
 BENCH_METRICS: dict[str, tuple[str, str]] = {
@@ -259,11 +271,64 @@ def projects(project: str) -> ResponseReturnValue:
     """Serve a project page, or the error page when it does not exist."""
     # strip the project name of any slashes and other characters
     project = project.replace("/", "").replace("\\", "") + ".html"
+    # the tithe map is private: only key holders (cookie-holders) get in
+    if project == "tithe-map.html":
+        return tithe_map_page()
     # if project is not in the list of projects, return the error page
     if project not in os.listdir("templates/projects"):
         print(f"project {project} not found in {os.listdir('templates/projects')}")
         return page_not_found(project, " not found")
     return render_template("projects/" + project, font_path=FONT_PATH)
+
+
+def tithe_key_ok() -> bool:
+    """Return True when the request carries the secret tithe map key."""
+    key = os.environ.get(TITHE_KEY_ENV, "")
+    # no key configured means the page stays hidden for everyone
+    return bool(key) and hmac.compare_digest(request.args.get("key", ""), key)
+
+
+def tithe_token() -> str:
+    """Return the cookie value derived from the secret key.
+
+    The cookie stores a hash rather than the raw key, so a leaked cookie
+    (browser storage, proxy logs) cannot be replayed as the ?key= secret.
+    """
+    key = os.environ.get(TITHE_KEY_ENV, "")
+    return hashlib.sha256(key.encode("utf-8")).hexdigest() if key else ""
+
+
+def tithe_cookie_ok() -> bool:
+    """Return True when the request carries a valid tithe access cookie."""
+    token = tithe_token()
+    return bool(token) and hmac.compare_digest(
+        request.cookies.get(TITHE_COOKIE, ""), token
+    )
+
+
+def tithe_map_page() -> ResponseReturnValue:
+    """Serve the private tithe map wrapper page after checking access.
+
+    A correct ?key= query grants access and drops a long-lived cookie so
+    the iframe viewer and the lazy-loaded full-res scan (which cannot
+    carry the query themselves) stay authorised. Without either, the page
+    does not exist: the visitor gets the normal 404.
+    """
+    if tithe_key_ok():
+        response = make_response(
+            render_template("projects/tithe-map.html", font_path=FONT_PATH)
+        )
+        response.set_cookie(
+            TITHE_COOKIE,
+            tithe_token(),
+            max_age=TITHE_COOKIE_MAX_AGE,
+            httponly=True,
+            samesite="Lax",
+        )
+        return response
+    if tithe_cookie_ok():
+        return render_template("projects/tithe-map.html", font_path=FONT_PATH)
+    return page_not_found("tithe-map.html", " not found")
 
 
 @app.route("/projects/tithe-map/app")
@@ -273,8 +338,11 @@ def tithe_map_app() -> ResponseReturnValue:
     The viewer is a self-contained HTML file (the scanned map is embedded
     as base64), so it is served straight from disk instead of through
     Jinja. The wrapper page at /projects/tithe-map shows it alongside the
-    site navigation.
+    site navigation. Part of the private tithe map: requires the access
+    cookie granted by the key-protected wrapper page.
     """
+    if not tithe_cookie_ok():
+        return page_not_found("tithe-map-app.html", " not found")
     return send_from_directory(
         os.path.join(app.root_path, "pages"),
         "tithe-map-app.html",
@@ -289,8 +357,11 @@ def tithe_map_full() -> ResponseReturnValue:
     The viewer embeds a half-scale scan for the zoomed-out overview and
     swaps to this full-size file once the user zooms in past 0.5x, so
     labels stay sharp at max zoom. Long cache: the file only changes when
-    the viewer is regenerated.
+    the viewer is regenerated. Part of the private tithe map: requires the
+    access cookie granted by the key-protected wrapper page.
     """
+    if not tithe_cookie_ok():
+        return page_not_found("interactive_map_full.jpg", " not found")
     return send_from_directory(
         os.path.join(app.root_path, "pages"),
         "interactive_map_full.jpg",
