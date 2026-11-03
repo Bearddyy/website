@@ -268,6 +268,43 @@ b {
   color: var(--muted);
 }
 
+/* About page: collapsible topic sections built on <details>, so they work
+   without JS. The summary prefix is "//" like the nav rail, and flips from
+   the accent red to plain ink (charcoal) while the section is open. */
+.about_section {
+  width: min(100%, var(--content-max));
+  margin: 0 0 1.2em 0;
+}
+
+.about_section summary {
+  list-style: none; /* drop the disclosure triangle */
+  cursor: pointer;
+  font-size: 2.2vmax;
+  font-weight: Bold;
+  color: var(--accent-dark);
+  border-bottom: 2px solid var(--accent);
+  padding-bottom: 0.15em;
+  margin: 0 0 0.6em 0;
+}
+
+.about_section summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Global * colours every element directly, so the slash span needs its own
+   open-state rule rather than inheriting from summary. */
+.about_section summary .slash {
+  color: var(--accent);
+}
+
+.about_section[open] summary .slash {
+  color: var(--fg);
+}
+
+.about_intro {
+  width: min(100%, var(--content-max));
+}
+
 /* Photography page: two-column grid, seen-history controls, fullscreen
    lightbox. The controls float top-right, opposite the fixed logo rail. */
 .photo_grid {

@@ -26,7 +26,7 @@ app = Flask(__name__)
 # Cache-buster appended to the stylesheet URL as ?v=. Bump this whenever
 # static/styles/main.css changes so browsers (notably Chrome on Android,
 # which aggressively reuses cached CSS on reload) fetch the new file.
-CSS_VERSION = "5"
+CSS_VERSION = "6"
 app.jinja_env.globals["css_version"] = CSS_VERSION
 
 FONT_PATH = "https://fonts.googleapis.com/css?family=Electrolize|Libre+Barcode+39+Text&display=swap"
@@ -296,6 +296,12 @@ def tithe_map_full() -> ResponseReturnValue:
         "interactive_map_full.jpg",
         max_age=86400,
     )
+
+
+@app.route("/about")
+def about() -> ResponseReturnValue:
+    """Serve the about page: fixed preamble, collapsible topic sections."""
+    return render_template("about.html", font_path=FONT_PATH)
 
 
 @app.route("/ascention")

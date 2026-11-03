@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <link href={{ font_path }} rel="stylesheet" />
+    <link href="{{ url_for('static',filename='styles/main.css') }}?v={{ css_version }}" rel="stylesheet" />
+    <title>NULL PTR</title>
+</head>
+
+<body>
+
+    <span class="logo"><a href="/">NULL PTR</a></span>
+    {% include "_nav.html" %}
+
+    <div class="about_intro blog_text">
+        <h2 class="blog_heading">## ABOUT</h2>
+        <p>
+            I'm Daniel, a software and electronics engineer. Eleven years of it,
+            mostly on instruments: medical devices, automotive test rigs, low-power
+            gadgetry. I like the whole chain, from drawing the board to shipping the
+            firmware to the test that proves both work, and I've led teams doing
+            exactly that. Before all this I was in the Royal Navy, then did a
+            Computer Systems Engineering degree in Birmingham. These days, off the
+            clock, I run a small fleet of machines serving local AI models instead
+            of anyone else's cloud.
+        </p>
+    </div>
+
+    <details class="about_section" open>
+        <!-- "//" prefix flips from red to ink while the section is open. -->
+        <summary><span class="slash">//</span> SOFTWARE</summary>
+        <p>
+            Mostly Python. At DNAe I architected an instrument control package that
+            unified a multi-device, multi-interface system behind common ABCs and
+            protocols, so the scientists' scripts never touched hardware details.
+            Before that, containerised Flask services, REST APIs, and test suites
+            that actually ran: pytest, mypy, TDD, CI pipelines on GitLab and
+            Jenkins from build through release. I care about typed, linted,
+            maintainable code, which is why this site passes mypy --strict.
+        </p>
+    </details>
+
+    <details class="about_section" open>
+        <summary><span class="slash">//</span> EMBEDDED</summary>
+        <p>
+            Firmware in embedded C on STM32 and Nordic nRF52, bare metal and RTOS
+            (Zephyr, FreeRTOS). The project I'm proudest of: a battery-powered
+            autoinjector, nRF52 running Zephyr, paired over Bluetooth Low Energy to
+            a patient app, timing injections from hall-effect sensors. Took it down
+            to microamp sleep current against a six-year single-coin-cell life
+            estimate, profiling every wake source with the Nordic power profiler.
+            Also Yocto image pipelines, JTAG/OpenOCD/GDB debugging, and once, a
+            Zephyr sleep-state rabbit hole that ended in a reboot-then-sleep
+            workaround.
+        </p>
+    </details>
+
+    <details class="about_section" open>
+        <summary><span class="slash">//</span> ELECTRONICS</summary>
+        <p>
+            Schematics and PCBs in CADSTAR, simulation in LTspice and TINA-TI,
+            board bring-up and validation, EMC testing, and the production test jigs
+            that ship them reliably. Medical and in-vitro diagnostic work to BS EN
+            60601-1 and ISO 13485, automotive to IEC 61851. A wearable motion
+            capture product built around a cluster of IMUs was mine end to end:
+            sensor interfaces, power, layout. When something misbehaves between
+            silicon and software, I script the scope and the debugger from Python
+            and catch the transient that everyone else misses.
+        </p>
+    </details>
+
+    <p class="bottomText">bottom text</p>
+
+</body>
+
+</html>
