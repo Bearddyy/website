@@ -1,0 +1,6 @@
+model,date,load_s,tg_tok_s,e2e_ms,error
+llm-strata-flash-next,2026-11-20,16.5,124,,
+code-fim-qwen25-coder-1.5b,2026-11-20,2.3,211,188,
+code-fim-qwen25-coder-3b,2026-11-20,2.4,115,330,
+code-fim-qwen25-coder-7b,2026-11-20,3.5,52,674,
+code-fim-codestral-22b,2026-11-20,6.1,30,1162,

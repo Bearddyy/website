@@ -15,8 +15,8 @@
 
     <span class="centre_text">
         <b>BENCHMARKS //</b>
-        <p class="tabbed_text">local inference performance on the strix halo.</p>
-        <p class="tabbed_text">run of {{ run_date }} &mdash; {{ model_count }} models<span class="blinking-cursor">|</span></p>
+        <p class="tabbed_text">local inference performance on the strix halo and a dell precision 7680 laptop.</p>
+        <p class="tabbed_text">runs of {{ run_date }} &mdash; {{ model_count }} models and configs<span class="blinking-cursor">|</span></p>
     </span>
 
     <div class="blog">
@@ -34,13 +34,38 @@
         <h2 class="blog_heading">## BENCHMARKS</h2>
     </div>
 
-    {% for chart, explanation in charts %}
+    {% for section in sections %}
+    {% if section.heading %}
+    <div class="blog">
+        <h2 class="blog_heading">## {{ section.heading }}</h2>
+        {% for para in section.intro %}
+        <p class="blog_text">{{ para }}</p>
+        {% endfor %}
+    </div>
+    {% elif section.intro %}
+    <div class="blog">
+        {% for para in section.intro %}
+        <p class="blog_text">{{ para }}</p>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% for chart in section.charts %}
     <div class="chart">
-        {{ chart | safe }}
+        {{ chart.html | safe }}
     </div>
     <div class="blog">
-        <p class="blog_text">{{ explanation }}</p>
+        {% for para in chart.paragraphs %}
+        <p class="blog_text">{{ para }}</p>
+        {% endfor %}
     </div>
+    {% endfor %}
+    {% if section.outro %}
+    <div class="blog">
+        {% for para in section.outro %}
+        <p class="blog_text">{{ para }}</p>
+        {% endfor %}
+    </div>
+    {% endif %}
     {% endfor %}
 
     <div class="blog">

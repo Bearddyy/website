@@ -6,6 +6,7 @@ import hmac
 import io
 import os
 import re
+from typing import TypedDict
 
 import plotly.graph_objects as go
 import requests
@@ -71,49 +72,210 @@ TITHE_COOKIE = "tithe_access"
 TITHE_COOKIE_MAX_AGE = 60 * 60 * 24 * 365  # one year
 TITHE_MAP_PATH = "/projects/tithe-map"
 
-# Benchmark CSV column -> (chart title, axis label) for each metric chart.
-BENCH_METRICS: dict[str, tuple[str, str]] = {
-    "pp_tok_s": ("Prompt Processing Speed", "tokens / second"),
-    "tg_tok_s": ("Generation Speed", "tokens / second"),
-    "ttft_s": ("Time to First Token", "seconds (lower is better)"),
-    "load_s": ("Model Load Time", "seconds (lower is better)"),
-}
 
-# Benchmark CSV column -> the paragraph printed under that chart on the
-# benchmarks page. Keep the tone informal and free of AI speech patterns.
-BENCH_EXPLANATIONS: dict[str, str] = {
-    "pp_tok_s": (
-        "Prompt processing is how fast the model reads what you send it, and "
-        "for agentic work this is the number that actually runs your wall "
-        "clock. Every tool call resubmits the whole conversation, so an agent "
-        "spends most of its time rereading a prompt tens of thousands of "
-        "tokens long. The MoE model chews through that at 1401 tokens per "
-        "second while the dense 27B crawls at around 240. The little 4B chat "
-        "model tops the chart, but you are not getting 125B quality out of it."
-    ),
-    "tg_tok_s": (
-        "Generation speed is the tokens per second you watch stream out while "
-        "the model writes. Same story as above: the MoE model keeps only 6B "
-        "parameters active per token, so it reads less from memory and writes "
-        "almost twice as fast as the dense 27B. The 4B model is still the "
-        "quickest thing here, it is just a different class of assistant."
-    ),
-    "ttft_s": (
-        "Time to first token is how long you stare at the cursor before "
-        "anything appears. The dense 27B runs sit near 14 seconds because "
-        "thinking is on and the prompt is long. The flash next models start "
-        "talking in 2 to 3 seconds. If you are chatting interactively this is "
-        "the number that makes a model feel snappy or sluggish, mid agent "
-        "loop you will barely notice it."
-    ),
-    "load_s": (
-        "Load time is how long llama-swap needs to pull a model into memory "
-        "when nothing is loaded yet. This is where halogen shows off: 0.7 "
-        "seconds for a 125B model against 35.8 for the same weights in the "
-        "standard container. When you swap models all day, that difference "
-        "decides whether swapping is free or annoying."
-    ),
-}
+class BenchChart(TypedDict):
+    """One rendered chart plus the paragraphs printed underneath it."""
+
+    html: str
+    paragraphs: list[str]
+
+
+class BenchSection(TypedDict):
+    """A benchmarks page section for one machine: heading, prose, charts.
+
+    Empty heading or prose lists mean that part simply is not rendered.
+    """
+
+    heading: str
+    intro: list[str]
+    charts: list[BenchChart]
+    outro: list[str]
+
+
+class BenchSectionSpec(TypedDict):
+    """Checked-in description of one benchmarks section (no rendered HTML).
+
+    csv_file lives under data/, metrics maps CSV column to (chart title,
+    axis label), explanations maps column to its paragraphs, and label_margin
+    is the left chart margin in pixels sized for that section's labels.
+    """
+
+    csv_file: str
+    metrics: dict[str, tuple[str, str]]
+    explanations: dict[str, list[str]]
+    heading: str
+    intro: list[str]
+    outro: list[str]
+    label_margin: int
+
+
+# One entry per benchmarked machine, rendered top to bottom on the
+# benchmarks page. Keep prose informal and free of AI speech patterns.
+BENCH_SECTIONS: tuple[BenchSectionSpec, ...] = (
+    {
+        "csv_file": "benchmarks.csv",
+        "metrics": {
+            "pp_tok_s": ("Prompt Processing Speed", "tokens / second"),
+            "tg_tok_s": ("Generation Speed", "tokens / second"),
+            "ttft_s": ("Time to First Token", "seconds (lower is better)"),
+            "load_s": ("Model Load Time", "seconds (lower is better)"),
+        },
+        "explanations": {
+            "pp_tok_s": [
+                (
+                    "Prompt processing is how fast the model reads what you send "
+                    "it, and for agentic work this is the number that actually "
+                    "runs your wall clock. Every tool call resubmits the whole "
+                    "conversation, so an agent spends most of its time rereading "
+                    "a prompt tens of thousands of tokens long. The MoE model "
+                    "chews through that at 1401 tokens per second while the "
+                    "dense 27B crawls at around 240. The little 4B chat model "
+                    "tops the chart, but you are not getting 125B quality out "
+                    "of it."
+                )
+            ],
+            "tg_tok_s": [
+                (
+                    "Generation speed is the tokens per second you watch stream "
+                    "out while the model writes. Same story as above: the MoE "
+                    "model keeps only 6B parameters active per token, so it "
+                    "reads less from memory and writes almost twice as fast as "
+                    "the dense 27B. The 4B model is still the quickest thing "
+                    "here, it is just a different class of assistant."
+                )
+            ],
+            "ttft_s": [
+                (
+                    "Time to first token is how long you stare at the cursor "
+                    "before anything appears. The dense 27B runs sit near 14 "
+                    "seconds because thinking is on and the prompt is long. The "
+                    "flash next models start talking in 2 to 3 seconds. If you "
+                    "are chatting interactively this is the number that makes a "
+                    "model feel snappy or sluggish, mid agent loop you will "
+                    "barely notice it."
+                )
+            ],
+            "load_s": [
+                (
+                    "Load time is how long llama-swap needs to pull a model into "
+                    "memory when nothing is loaded yet. This is where halogen "
+                    "shows off: 0.7 seconds for a 125B model against 35.8 for "
+                    "the same weights in the standard container. When you swap "
+                    "models all day, that difference decides whether swapping is "
+                    "free or annoying."
+                )
+            ],
+        },
+        "heading": "",
+        "intro": [],
+        "outro": [],
+        "label_margin": 170,
+    },
+    {
+        "csv_file": "benchmarks-laptop-llm.csv",
+        "metrics": {
+            "e2e_ms": (
+                "Keystroke To Completion",
+                "ms to a 32 token completion (lower is better)",
+            ),
+            "tg_tok_s": ("Generation Speed", "tokens / second"),
+            "load_s": ("Cold Load Time", "seconds (lower is better)"),
+        },
+        "explanations": {
+            "e2e_ms": [
+                (
+                    "What you actually feel in the editor: time from a keystroke "
+                    "to a finished 32 token completion through llama.vscode, "
+                    "with the context cache reused. The 1.5B coder model is done "
+                    "in under 200 ms, fast enough that the completion is waiting "
+                    "for you rather than the other way round. Codestral at over "
+                    "a second is too slow to fire on every keystroke, so it "
+                    "works as a manual trigger model, not a live one."
+                )
+            ],
+            "tg_tok_s": [
+                (
+                    "Generation speed on the laptop. Strata packs Qwen3.8 flash "
+                    "next as a Q2_0 pack with DFlash2 speculative decoding and "
+                    "lands between 120 and 128 tokens per second through "
+                    "llama-swap, about two and a half times what the strix halo "
+                    "gets on the same model family. Not an apples to apples "
+                    "comparison, different quant and different engine, but a "
+                    "16 GB laptop GPU beating a 128 GB APU at generation is "
+                    "still the headline here. The coder models show the "
+                    "bandwidth ladder: halve the active size and the speed "
+                    "roughly doubles."
+                )
+            ],
+            "load_s": [
+                (
+                    "Cold load through llama-swap, including spawning "
+                    "llama-server. All four completion models are serving in "
+                    "under four seconds once their files are in the page cache, "
+                    "which makes running several of them side by side free. The "
+                    "67 GB strata pack is the outlier at 15 to 18 seconds."
+                )
+            ],
+        },
+        "heading": "DELL PRECISION 7680",
+        "intro": [
+            (
+                "Second machine: a Dell Precision 7680 laptop with an RTX 5000 "
+                "Ada generation laptop GPU, 16 GB of VRAM, running at about "
+                "117 W sustained under load. The desktop sits on the Intel "
+                "iGPU so the NVIDIA card stays free for compute. Runs from "
+                "November 2026, all on AC, because on battery everything here "
+                "was 25 to 50 percent slower."
+            ),
+            (
+                "Benchmarked the same way as the strix halo: llama-swap on "
+                "front, one model loaded at a time. The LLM row is strata "
+                "serving Qwen3.8 flash next, the rest are code completion "
+                "(FIM) models called at a cursor position inside a real 300 KB "
+                "C++ file, each result the median of 7 runs."
+            ),
+        ],
+        "outro": [
+            (
+                "One number that does not fit a chart: llama-bench puts "
+                "Codestral 22B at 1486 tokens per second prompt processing on "
+                "this GPU. And locking the VRAM clock at its maximum turned out "
+                "to cost 9 to 20 percent of prompt processing for about 1 "
+                "percent of generation, so the clocks stayed stock."
+            ),
+        ],
+        "label_margin": 170,
+    },
+    {
+        "csv_file": "benchmarks-laptop-comfyui.csv",
+        "metrics": {
+            "warm_s": ("Warm Generate Time", "seconds (lower is better)"),
+        },
+        "explanations": {
+            "warm_s": [
+                (
+                    "The turbo and lightning LoRAs are the story: Qwen Image "
+                    "Edit 2511 drops from 162 seconds to 10 with the Lightning "
+                    "LoRA and the edits came out near identical on the test. A "
+                    "5 second H3 video with generated audio takes 50 to 75 "
+                    "seconds warm, which is about the point where making a clip "
+                    "to check an idea stops feeling like a chore."
+                ),
+            ],
+        },
+        "heading": "",
+        "intro": [
+            (
+                "The same laptop does image and video, so the run covers "
+                "ComfyUI too: wall clock from queuing to saved file, second run "
+                "of each config so the models are already in place. Images are "
+                "1 megapixel, videos are 5 seconds with generated audio."
+            ),
+        ],
+        "outro": [],
+        "label_margin": 210,
+    },
+)
 
 # Rows whose model name contains any of these substrings are excluded from
 # the public benchmarks (uncensored variants stay off the website).
@@ -131,6 +293,26 @@ MODEL_DISPLAY_NAMES: dict[str, str] = {
     "general-xhigh-qwen38-27b": "dense 27b xhigh",
     "general-qwen38-flash-next": "moe 125b flash next",
     "general-qwen38-flash-next-halogen": "moe 125b halogen",
+    # dell precision 7680 run
+    "llm-strata-flash-next": "flash next q2 strata",
+    "code-fim-qwen25-coder-1.5b": "coder 1.5b fim",
+    "code-fim-qwen25-coder-3b": "coder 3b fim",
+    "code-fim-codestral-22b": "codestral 22b fim",
+    "comfyui-flux2-klein-fp8-t2i": "flux2 klein fp8 t2i",
+    "comfyui-flux2-klein-bf16-t2i": "flux2 klein bf16 t2i",
+    "comfyui-flux2-klein-fp8-edit": "flux2 klein fp8 edit",
+    "comfyui-qwen-image-turbo-edit": "qwen image 2.1 turbo edit",
+    "comfyui-qwen-edit-2511-lightning": "qwen edit 2511 lightning",
+    "comfyui-qwen-edit-2511-full": "qwen edit 2511 full",
+    "comfyui-h3-t2i-turbo": "h3 text to image turbo",
+    "comfyui-h3-t2i-full": "h3 text to image full",
+    "comfyui-qwen-image-t2i": "qwen image 2.1 t2i",
+    "comfyui-qwen-image-edit": "qwen image 2.1 edit",
+    "comfyui-ph3-image-edit": "p-h3 image edit",
+    "comfyui-h3-r2v-turbo": "h3 ref to video turbo",
+    "comfyui-h3-i2v-turbo": "h3 image to video turbo",
+    "comfyui-h3-t2v-turbo": "h3 text to video turbo",
+    "comfyui-h3-t2v-full": "h3 text to video full",
 }
 
 
@@ -208,13 +390,18 @@ def seen_watermark(raw: str | None) -> int:
 
 
 def make_bench_fig(
-    rows: list[dict[str, str]], col: str, title: str, axis_label: str
+    rows: list[dict[str, str]],
+    col: str,
+    title: str,
+    axis_label: str,
+    label_margin: int = 170,
 ) -> BaseFigure:
     """Build a horizontal bar chart for one benchmark metric column.
 
     Models are sorted ascending so the best result sits at the top of the
     chart; the height scales with the model count so the layout stays
-    correct as benchmark data grows.
+    correct as benchmark data grows. label_margin is the left margin sized
+    for the longest model label in the section.
     """
     data = [
         (display_name(row["model"]), value)
@@ -246,7 +433,7 @@ def make_bench_fig(
         paper_bgcolor=BG_COLOR,
         plot_bgcolor=BG_COLOR,
         font={"color": INK_COLOR, "family": "Electrolize"},
-        margin={"l": 170, "r": 80, "t": 60, "b": 70},
+        margin={"l": label_margin, "r": 80, "t": 60, "b": 70},
         height=max(300, 120 + 42 * len(models)),
         xaxis={
             "title": {"text": axis_label, "font": {"color": INK_COLOR, "size": 15}},
@@ -389,43 +576,60 @@ def ai_inference() -> ResponseReturnValue:
 
 @app.route("/ai-inference/benchmarks")
 def benchmarks() -> ResponseReturnValue:
-    """Render the AI inference benchmarks page.
+    """Render the AI inference benchmarks page, one section per machine.
 
-    Reads the checked-in benchmark CSV, excludes uncensored model
-    variants, and renders one website-themed chart per metric column.
+    Each section in BENCH_SECTIONS reads its own checked-in CSV, excludes
+    uncensored model variants, and renders one website-themed chart per
+    metric column present in the data.
     """
-    csv_path = os.path.join(app.root_path, "data", "benchmarks.csv")
-    rows = load_bench_rows(csv_path)
-    charts = []
-    for col, (title, axis_label) in BENCH_METRICS.items():
-        if not any(parse_float(row.get(col, "")) is not None for row in rows):
-            continue
-        fig = make_bench_fig(rows, col, title, axis_label)
-        # The .chart CSS container has no fixed height, so the embed div
-        # must carry the figure's pixel height or it collapses to zero.
-        charts.append(
-            (
-                to_html(
-                    fig,
-                    include_plotlyjs=False,
-                    full_html=False,
-                    default_width="100%",
-                    default_height=f"{fig.layout.height}px",
-                    config={
-                        "displaylogo": False,
-                        "responsive": True,
-                        "modeBarButtonsToRemove": ["lasso2d", "select2d"],
-                    },
-                ),
-                BENCH_EXPLANATIONS[col],
+    sections: list[BenchSection] = []
+    model_count = 0
+    run_dates: list[str] = []
+    for spec in BENCH_SECTIONS:
+        csv_path = os.path.join(app.root_path, "data", spec["csv_file"])
+        rows = load_bench_rows(csv_path)
+        charts: list[BenchChart] = []
+        for col, (title, axis_label) in spec["metrics"].items():
+            if not any(parse_float(row.get(col, "")) is not None for row in rows):
+                continue
+            fig = make_bench_fig(rows, col, title, axis_label, spec["label_margin"])
+            # The .chart CSS container has no fixed height, so the embed div
+            # must carry the figure's pixel height or it collapses to zero.
+            charts.append(
+                {
+                    "html": to_html(
+                        fig,
+                        include_plotlyjs=False,
+                        full_html=False,
+                        default_width="100%",
+                        default_height=f"{fig.layout.height}px",
+                        config={
+                            "displaylogo": False,
+                            "responsive": True,
+                            "modeBarButtonsToRemove": ["lasso2d", "select2d"],
+                        },
+                    ),
+                    "paragraphs": spec["explanations"][col],
+                }
             )
+        if rows:
+            model_count += len(rows)
+            run_date = rows[0]["date"]
+            if run_date not in run_dates:
+                run_dates.append(run_date)
+        sections.append(
+            {
+                "heading": spec["heading"],
+                "intro": spec["intro"],
+                "charts": charts,
+                "outro": spec["outro"],
+            }
         )
-    run_date = rows[0]["date"] if rows else "unknown"
     return render_template(
         "ai/benchmarks.html",
-        charts=charts,
-        run_date=run_date,
-        model_count=len(rows),
+        sections=sections,
+        run_date=" and ".join(run_dates) if run_dates else "unknown",
+        model_count=model_count,
         font_path=FONT_PATH,
     )
 
