@@ -11,18 +11,26 @@
      "\ PROJECTS" heading instead of at the top of the viewport. */
   --rail-top: calc(var(--pad-top) + var(--logo-h) + 5vh);
   --font-body: 'Electrolize', sans-serif;
-  /* Aged computer case theme: sun-yellowed beige case, Model M charcoal ink
-     (7.8:1), a near-black barcode logo, and two brick reds — --accent-dark
-     (#7F3A2E, 5.4:1) for the nav, headings and <b> labels, --accent (#A33F2D,
-     4.2:1, the palette's `red`) for warnings and chart bars. Grey-brown
-     bright-black covers grid lines and faint text. Kept in sync with the
-     *_COLOR constants in website.py. */
-  --bg: #d9d1ba;
-  --fg: #3a3733;
-  --accent: #a33f2d;
-  --accent-dark: #7f3a2e;
-  --muted: #6b675d;
-  --logo-ink: #2e2c29;
+  /* Text-mode theme: the blue of DOS memory checks and the Windows NT setup
+     screens. --bg (#0000AA) is VGA palette colour 1 and --fg bright white
+     (13.3:1 on the blue); --accent-dark is the setup-screen cyan (#55FFFF,
+     10.8:1) carrying the nav, headings and <b> labels, --accent the palette
+     bright red (#FF5555, 4.2:1) on heading underlines and borders, and
+     --accent-ink the blood red of the 256-colour palette (#FF3333, 3.7:1)
+     wherever that red has to work as text. Dark red on this blue is the one
+     pairing the palette never used, so it is all dial: #FF8787 is 5.7:1,
+     #FF5555 4.2:1, #FF3333 3.7:1, #FF0000 3.3:1 and palette dark red #AA0000
+     a barely-there 1.7:1. Chart bars are pure --fg. --muted is the palette
+     grey (#AAAAAA, 5.7:1) on grid lines and faint text. Barcode logo flips to
+     bright white. Kept in sync with the *_COLOR constants in website.py and
+     the pattern inks in static/js/charts.js. */
+  --bg: #0000aa;
+  --fg: #ffffff;
+  --accent: #ff5555;
+  --accent-ink: #ff3333;
+  --accent-dark: #55ffff;
+  --muted: #aaaaaa;
+  --logo-ink: #ffffff;
 }
 
 * {
@@ -31,10 +39,11 @@
   max-width: 100% !important;
 }
 
-/* The theme's selection pair. */
+/* The theme's selection pair: a highlighted setup-screen row inverts to grey
+   with blue text, so the marked run reads as a filled bar rather than a tint. */
 ::selection {
-  background: #bfb59a;
-  color: var(--fg);
+  background: #aaaaaa;
+  color: #0000aa;
 }
 
 body {
@@ -100,7 +109,7 @@ a:active { text-decoration: none; }
   font-size: 2.2vmax;
   font-weight: Bold;
   color: var(--accent-dark);
-  /* The underline keeps the brighter red, so headings read two-tone. */
+  /* The underline keeps the brighter yellow, so headings read two-tone. */
   border-bottom: 2px solid var(--accent);
   padding-bottom: 0.15em;
   margin: 2em 0 0.6em 0;
@@ -154,7 +163,7 @@ b {
   overflow: visible;
 }
 
-/* The barcode logo is near-black; the nav rail stays dark brick red. The
+/* The barcode logo is bright white; the nav rail stays cyan. The
    global * rule colours every element directly, so the inner <a> and <p> need
    the colour restated rather than inherited. */
 .logo,
@@ -194,7 +203,7 @@ b {
 }
 
 .warning {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .blinking-cursor {
@@ -207,7 +216,7 @@ b {
 }
 
 .blinking-warning {
-  color: var(--accent);
+  color: var(--accent-ink);
   -webkit-animation: 1.2s blink step-end infinite;
   -moz-animation: 1.2s blink step-end infinite;
   -ms-animation: 1.2s blink step-end infinite;
@@ -220,7 +229,7 @@ b {
     color: transparent;
   }
   50% {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 }
 
@@ -229,7 +238,7 @@ b {
     color: transparent;
   }
   50% {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 }
 
@@ -238,7 +247,7 @@ b {
     color: transparent;
   }
   50% {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 }
 
@@ -247,7 +256,7 @@ b {
     color: transparent;
   }
   50% {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 }
 
@@ -256,7 +265,7 @@ b {
     color: transparent;
   }
   50% {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
 }
 
@@ -270,7 +279,7 @@ b {
 
 /* About page: collapsible topic sections built on <details>, so they work
    without JS. The summary prefix is "//" like the nav rail, and flips from
-   the accent red to plain ink (charcoal) while the section is open. */
+   the accent red to plain white while the section is open. */
 .about_section {
   width: min(100%, var(--content-max));
   margin: 0 0 1.2em 0;
@@ -326,7 +335,7 @@ b {
 }
 
 /* Thin rule between the unseen photos and the seen archive, labelled in the
-   faint bright-black the theme uses for secondary text. */
+   palette grey the theme uses for secondary text. */
 .photo_divider {
   grid-column: 1 / -1;
   display: flex;
@@ -364,8 +373,8 @@ b {
 }
 
 .photo_button:hover {
-  color: var(--accent);
-  border-color: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent-ink);
 }
 
 .lightbox {

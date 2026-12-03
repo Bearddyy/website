@@ -29,18 +29,24 @@ app = Flask(__name__)
 # Cache-buster appended to the stylesheet URL as ?v=. Bump this whenever
 # static/styles/main.css changes so browsers (notably Chrome on Android,
 # which aggressively reuses cached CSS on reload) fetch the new file.
-CSS_VERSION = "6"
+CSS_VERSION = "10"
 app.jinja_env.globals["css_version"] = CSS_VERSION
 
 FONT_PATH = "https://fonts.googleapis.com/css?family=Electrolize|Libre+Barcode+39+Text&display=swap"
 
-# Chart theme, kept in sync with the --bg/--fg/--accent/--muted tokens in
-# static/styles/main.css (aged beige). Charts sit on the page background rather
-# than a separate panel, so no extra surface colour is needed.
-BG_COLOR = "#d9d1ba"  # aged beige, matches the site-wide * background
-INK_COLOR = "#3a3733"  # warm charcoal: text, ticks, bar outlines
-ACCENT_COLOR = "#a33f2d"  # palette red: bar fill
-GRID_COLOR = "rgba(107, 103, 93, 0.45)"  # bright black, for the x grid
+# Chart theme, kept in sync with the --bg/--fg/--muted tokens in
+# static/styles/main.css (text-mode blue). Charts sit on the page background
+# rather than a separate panel, so no extra surface colour is needed.
+BG_COLOR = "#0000aa"  # VGA palette blue, matches the site-wide * background
+INK_COLOR = "#ffffff"  # bright white: text, ticks, bar outlines and fill
+GRID_COLOR = "rgba(170, 170, 170, 0.45)"  # palette grey, for the x grid
+# The unfilled remainder of each bar is drawn as a full-length track behind
+# the value bar, so a chart reads like a DOS memory check: solid blocks up to
+# the value, ░ dot grid for what is left. static/js/charts.js swaps both bar
+# traces over to those patterns; this is the name it looks for.
+TRACK_NAME = "dos-track"
+TRACK_LINE = "rgba(255, 255, 255, 0.35)"  # faint outline for the empty track
+TRACK_FRACTION = 1.18  # headroom past the longest bar for the track and labels
 
 # Photography: uploads land in data/photos (full resolution originals) and
 # data/photos/display (page-sized copies), named "<seq>-<slug>.jpg" so sorting
@@ -412,24 +418,38 @@ def make_bench_fig(
     models = [model for model, _ in data]
     values = [value for _, value in data]
 
+    # The track runs to the end of the axis, which is also where the bar
+    # scale tops out, so the dotted part always reads as "the rest of the bar".
+    track_end = max(values) * TRACK_FRACTION if values else 1
     fig = go.Figure(
-        go.Bar(
-            x=values,
-            y=models,
-            orientation="h",
-            marker={
-                "color": ACCENT_COLOR,
-                "line": {"color": INK_COLOR, "width": 0.5},
-            },
-            text=[f"{value:g}" for value in values],
-            textposition="outside",
-            textfont={"color": INK_COLOR, "size": 12},
-            hovertemplate="%{y}<br>%{x:g}<extra></extra>",
-        )
+        data=[
+            # trace 0: the empty part of the bar, drawn behind the value.
+            go.Bar(
+                x=[track_end] * len(models),
+                y=models,
+                orientation="h",
+                name=TRACK_NAME,
+                marker={"color": BG_COLOR, "line": {"color": TRACK_LINE, "width": 0.5}},
+                hoverinfo="skip",
+            ),
+            # trace 1: the measured value, overlaid on the track.
+            go.Bar(
+                x=values,
+                y=models,
+                orientation="h",
+                marker={
+                    "color": INK_COLOR,
+                    "line": {"color": INK_COLOR, "width": 0.5},
+                },
+                hovertemplate="%{y}<br>%{x:g}<extra></extra>",
+            ),
+        ]
     )
     fig.update_layout(
         title={"text": title, "font": {"color": INK_COLOR, "size": 20}},
         template=None,
+        barmode="overlay",
+        showlegend=False,
         paper_bgcolor=BG_COLOR,
         plot_bgcolor=BG_COLOR,
         font={"color": INK_COLOR, "family": "Electrolize"},
@@ -440,10 +460,27 @@ def make_bench_fig(
             "gridcolor": GRID_COLOR,
             "zerolinecolor": INK_COLOR,
             "tickfont": {"color": INK_COLOR},
-            "range": [0, max(values) * 1.18] if values else None,
+            "range": [0, track_end * 1.015] if values else None,
         },
         yaxis={"tickfont": {"color": INK_COLOR, "size": 13}},
     )
+    # Each value is printed just past the end of its bar. Bar text cannot have
+    # a background, and it lands on the dotted track rather than on clear
+    # blue, so it goes on as an annotation with a solid blue box behind it.
+    for model, value in zip(models, values, strict=True):
+        fig.add_annotation(
+            x=value,
+            y=model,
+            text=f"{value:g}",
+            showarrow=False,
+            xanchor="left",
+            xshift=6,
+            yanchor="middle",
+            font={"color": INK_COLOR, "size": 12},
+            bgcolor=BG_COLOR,
+            bordercolor=BG_COLOR,
+            borderpad=3,
+        )
     return fig
 
 
