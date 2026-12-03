@@ -269,14 +269,6 @@ b {
   }
 }
 
-.bottomText{
-  position: absolute;
-  top: 9999px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--muted);
-}
-
 /* About page: collapsible topic sections built on <details>, so they work
    without JS. The summary prefix is "//" like the nav rail, and flips from
    the accent red to plain white while the section is open. */
