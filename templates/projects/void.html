@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <link href={{ font_path }} rel="stylesheet" />
+    <link href="{{ url_for('static',filename='styles/main.css') }}?v={{ css_version }}" rel="stylesheet" />
+    <title>NULL PTR</title>
+</head>
+
+<body>
+
+    <span class="logo"><a href="/">NULL PTR</a></span>
+    {% include "_nav.html" %}
+
+    <div class="void_frame">
+        <!-- Void: a self-contained WebGL2 black hole simulation (every dot is
+             a simulated star, lensed by solved Schwarzschild photon paths),
+             served raw from pages/ so Jinja never touches its scripts. -->
+        <iframe src="/projects/void/app" title="Void — black hole star simulation"></iframe>
+    </div>
+
+
+</body>
+
+</html>

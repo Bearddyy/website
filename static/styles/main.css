@@ -414,3 +414,16 @@ b {
   height: 100%;
   border: 1px solid var(--muted);
 }
+
+.void_frame {
+  width: min(100%, var(--content-max));
+  /* Full viewport minus the nav rail: the sim owns the frame, no repo link above. */
+  height: calc(100vh - var(--rail-top) - 4vh);
+  min-height: 480px;
+}
+
+.void_frame iframe {
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--muted);
+}

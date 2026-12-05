@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Black Hole — 1M Simulated Stars</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', sans-serif; background: #000; color: #fff; overflow: hidden; }
+  #canvas { position: fixed; top: 0; left: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #controls {
+    position: absolute; top: 20px; left: 20px; background: rgba(0,0,0,0.8);
+    padding: 18px; border-radius: 10px; z-index: 10; width: 260px;
+  }
+  /* title bar doubles as the collapse button */
+  #btnPanel { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 14px; margin: 0; padding: 6px 0; background: none; color: #ddd; font-size: 15px; text-align: left; }
+  #panelBody { margin-top: 8px; }
+  #controls.collapsed { width: auto; padding: 6px 14px; }
+  #controls.collapsed #panelBody, body.collapsed #info { display: none; }
+  .cg { margin-bottom: 10px; }
+  .cg label { display: block; margin-bottom: 3px; font-size: 12px; color: #aaa; }
+  input[type=range] { width: 100%; height: 5px; background: #333; border-radius: 3px; outline: none; -webkit-appearance: none; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 13px; height: 13px; background: #ddd; cursor: pointer; border-radius: 50%; }
+  select { width: 100%; background: #111; color: #ddd; border: 1px solid #444; padding: 5px; font-size: 12px; }
+  button { background: #ddd; color: #000; border: none; padding: 7px 12px; border-radius: 5px; cursor: pointer; font-weight: bold; margin: 6px 6px 0 0; font-size: 12px; }
+  button.active { background: #fff; }
+  button.dim { background: #333; color: #aaa; }
+  #info { position: absolute; bottom: 20px; left: 20px; background: rgba(0,0,0,0.8); padding: 10px 12px; border-radius: 8px; font-size: 11px; z-index: 10; line-height: 1.5; color: #999; }
+  #fps { position: absolute; top: 20px; right: 20px; background: rgba(0,0,0,0.8); padding: 8px 12px; border-radius: 5px; font-size: 13px; z-index: 10; color: #ccc; }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="controls">
+  <button id="btnPanel" aria-expanded="true" aria-controls="panelBody"><span id="panelTitle">1M+ simulated star dots</span><span id="panelArrow">▲</span></button>
+  <div id="panelBody">
+  <div class="cg"><label>Stars: <span id="countValue">1,048,576</span></label>
+    <select id="count">
+      <option value="512">262,144 (512²)</option>
+      <option value="1024" selected>1,048,576 (1024²)</option>
+      <option value="1536">2,359,296 (1536²)</option>
+      <option value="2048">4,194,304 (2048²)</option>
+    </select></div>
+  <div class="cg"><label>Speed: <span id="speedValue">1.0</span>x</label>
+    <input type="range" id="speed" min="0" max="3" step="0.1" value="1.0"></div>
+  <div class="cg"><label>Star Brightness: <span id="glowValue">1.0</span></label>
+    <input type="range" id="glow" min="0.2" max="3" step="0.1" value="1.0"></div>
+  <div class="cg"><label>Lensing Strength: <span id="lensValue">1.0</span></label>
+    <input type="range" id="lens" min="0.5" max="2.0" step="0.1" value="1.0"></div>
+  <button id="btnBW" class="dim">Black &amp; White</button>
+  <button id="btnCin" class="dim">Cinematic</button>
+  <button id="btnLum" class="active">Luminet</button>
+  <button id="btnReset" class="dim">Reset</button>
+  <div class="cg" id="tempRow" style="display:none;margin:10px 0 0">
+    <label>Disk temperature: <span id="tempValue">5,400</span> K<span id="tempHint"></span></label>
+    <input type="range" id="temp" min="0" max="1" step="0.005" value="0.17"></div>
+  </div>
+</div>
+<div id="info"><strong>Controls:</strong><br>Drag: rotate · Scroll: zoom<br>P: colour / B&amp;W · C: camera mode · L: Luminet · H: hide controls<br>Every dot is a simulated star with its own orbit</div>
+<div id="fps">FPS: <span id="fpsValue">--</span></div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- blackhole_dots
+// Real particle simulation: 0.26-4.2M stars integrated by GPU fragment shaders
+// (leapfrog, symplectic). Every star is drawn as a GL point exactly one device
+// pixel in size. Lensing is applied to the star's POSITION: Schwarzschild photon
+// paths are solved into a small lookup table, and the vertex shader reads from it where on
+// screen each star appears (direct image, plus the one that goes round the hole).
+// Per-star Doppler beaming + gravitational redshift applied at draw time.
+
+const canvas = document.getElementById('canvas');
+// Surface any startup/GL error visibly (phone debugging without remote logs)
+window.addEventListener('error', (ev) => {
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;inset:0;z-index:99;background:#100;color:#f88;font:12px monospace;padding:12px;overflow:auto;white-space:pre-wrap';
+  d.textContent = 'ERROR: ' + (ev.message || 'unknown') + '\n' + (ev.filename || '') + ':' + (ev.lineno || '');
+  document.body.appendChild(d);
+});
+const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'high-performance' });
+if (!gl) document.body.innerHTML = '<p style="padding:40px">WebGL2 required.</p>';
+const hasFloat = !!gl.getExtension('EXT_color_buffer_float');
+
+// Physics constants (scene units): Rs = 2, bright disk 6..12, dust halo out to 70.
+// R_IN = 3 Rs is the innermost stable orbit: nothing circles closer than that.
+// GM tuned so 1x speed matches the pace Dan liked (10x slower than early builds)
+const RS = 2.0, R_IN = 6.0, R_OUT = 12.0, R_FIELD = 70.0, GM = 2.0;
+// Lensing table: LUT_W columns of angle round the hole for each of the two
+// images, LUT_H rows of star distance (log spaced, R_LO..R_HI)
+const R_LO = 3.2, R_HI = 72.0, LUT_W = 256, LUT_H = 192;
+
+// Light given off by a thin disk round a non-spinning hole (Page & Thorne 1974),
+// x = radius in units of M = Rs/2 (= scene units here). Zero at x = 6.
+function diskFlux(x) {
+  const s3 = Math.sqrt(3), s6 = Math.sqrt(6), q = Math.sqrt(x);
+  return (q - s6 + s3 / 2 * Math.log((q + s3) * (s6 - s3) / ((q - s3) * (s6 + s3)))) / ((x - 3) * Math.pow(x, 2.5));
+}
+let FLUX_PEAK = 0;
+for (let x = 6; x < 20; x += 0.01) FLUX_PEAK = Math.max(FLUX_PEAK, diskFlux(x));
+let luminet = true;
+
+// Peak disk temperature in kelvin; the slider runs logarithmically 3,000 - 100,000
+const sliderToKelvin = v => Math.round(3000 * Math.pow(100000 / 3000, v) / 100) * 100;
+let tPeak = sliderToKelvin(0.17);   // 5,400 K
+const BB_LO = 800, BB_HI = 1e6, BB_N = 256;
+// Colour of a glowing body at T kelvin: Planck spectrum seen through the CIE 1931
+// colour-matching curves (Wyman et al. 2013 fit) -> linear sRGB, brightest channel = 1
+function blackbodyXYZ(T) {
+  const g = (l, m, a, b) => Math.exp(-0.5 * Math.pow((l - m) / (l < m ? a : b), 2));
+  let X = 0, Y = 0, Z = 0;
+  for (let l = 380; l <= 780; l += 5) {
+    const P = Math.pow(l / 560, -5) / Math.expm1(1.4388e7 / (l * T));
+    X += P * (1.056 * g(l, 599.8, 37.9, 31.0) + 0.362 * g(l, 442.0, 16.0, 26.7) - 0.065 * g(l, 501.1, 20.4, 26.2));
+    Y += P * (0.821 * g(l, 568.8, 46.9, 40.5) + 0.286 * g(l, 530.9, 16.3, 31.1));
+    Z += P * (1.217 * g(l, 437.0, 11.8, 36.0) + 0.681 * g(l, 459.0, 26.0, 13.8));
+  }
+  return [X, Y, Z];
+}
+function blackbodyRGB(T) {
+  const [X, Y, Z] = blackbodyXYZ(T);
+  const c = [3.2406 * X - 1.5372 * Y - 0.4986 * Z,
+             -0.9689 * X + 1.8758 * Y + 0.0415 * Z,
+             0.0557 * X - 0.2040 * Y + 1.0570 * Z].map(v => Math.max(0, v));
+  const m = Math.max(...c) || 1;
+  return c.map(v => v / m);
+}
+
+let simRes = 1024;                 // stars = simRes^2
+// A 1-device-pixel point on a high-DPR phone is a sub-CSS-pixel speck that
+// reads as hard little squares/shimmer. Scale the footprint so a star covers
+// about one CSS pixel (as it does on desktop) and divide the colour by the
+// extra area so per-star flux - and every brightness tuning - is unchanged.
+// Desktop-class densities (<=1.5x) keep exactly 1 device pixel - untouched.
+// Phones/tablets get ~1.35 CSS-pixel stars: big enough to kill the sub-pixel
+// shimmer artefacts, still crisp points.
+const STAR_PX = (window.devicePixelRatio || 1) <= 1.5
+  ? 1
+  : Math.round((window.devicePixelRatio || 1) * 1.35);
+let speedScale = 1.0, glowScale = 1.0, lensK = 1.0;
+let bwMode = 0.0, autoCamera = false;
+let camAngle = 0.9, camDist = 32, camHeight = 5, simTime = 0;
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+    throw new Error(gl.getShaderInfoLog(s) + "\n" + src.split('\n').map((l,i)=>(i+1)+': '+l).join('\n'));
+  return s;
+}
+function program(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+
+// Fullscreen-triangle vertex shader shared by compute + render passes
+const VS_FULL = `#version 300 es
+void main() {
+  vec2 uv = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+// ---------------- seed: fresh particle state from a hash
+const FS_SEED = `#version 300 es
+precision highp float;
+precision highp int;  // uint hash math needs 32-bit ints (mediump default = mobile breakage)
+uniform vec2 texSize; uniform float frame;
+layout(location=0) out vec4 outPos;
+layout(location=1) out vec4 outVel;
+// Integer hash (hashmix32): exact on every GPU, unlike sin-based hashes whose
+// fp32 range reduction degenerates on some drivers and piles stars into spokes.
+uint hashu(uint x){
+  x = ((x >> 16u) ^ x) * 0x7feb352du;
+  x = ((x >> 15u) ^ x) * 0x846ca68bu;
+  x = (x >> 16u) ^ x;
+  return x;
+}
+float ufrom(uint x){ return float(x) * (1.0 / 4294967296.0); }
+void seedDisk(float u1, float u2, float u3, float u5) {
+  float r = ${R_IN.toFixed(1)} * pow(${R_FIELD.toFixed(1)} / ${R_IN.toFixed(1)}, u1);
+  float th = u2 * 6.2831853;
+  float sp = sqrt(${GM.toFixed(1)} / r) * (0.995 + 0.01 * u3);
+  outPos = vec4(cos(th) * r, (u5 - 0.5) * 0.3, sin(th) * r, 1.0);
+  outVel = vec4(sin(th) * sp, 0.0, -cos(th) * sp, 0.0);
+}
+void main() {
+  uint seed = uint(gl_FragCoord.x) | (uint(gl_FragCoord.y) << 12u);
+  seedDisk(ufrom(hashu(seed)), ufrom(hashu(seed ^ 0x9E3779B9u)),
+           ufrom(hashu(seed + 0x85EBCA6Bu)), ufrom(hashu(seed ^ 0xC2B2AE35u)));
+}`;
+
+// ---------------- sim: leapfrog integration, recycle captured/ejected stars
+const FS_SIM = `#version 300 es
+precision highp float;
+precision highp int;  // uint hash math needs 32-bit ints (mediump default = mobile breakage)
+uniform highp sampler2D posTex; uniform highp sampler2D velTex;
+uniform vec2 texSize; uniform float dt; uniform float frame;
+layout(location=0) out vec4 outPos;
+layout(location=1) out vec4 outVel;
+uint hashu(uint x){
+  x = ((x >> 16u) ^ x) * 0x7feb352du;
+  x = ((x >> 15u) ^ x) * 0x846ca68bu;
+  x = (x >> 16u) ^ x;
+  return x;
+}
+float ufrom(uint x){ return float(x) * (1.0 / 4294967296.0); }
+void seedDisk(float u1, float u2, float u3, float u5) {
+  float r = ${R_IN.toFixed(1)} * pow(${R_FIELD.toFixed(1)} / ${R_IN.toFixed(1)}, u1);
+  float th = u2 * 6.2831853;
+  float sp = sqrt(${GM.toFixed(1)} / r) * (0.995 + 0.01 * u3);
+  outPos = vec4(cos(th) * r, (u5 - 0.5) * 0.3, sin(th) * r, 1.0);
+  outVel = vec4(sin(th) * sp, 0.0, -cos(th) * sp, 0.0);
+}
+void main() {
+  vec2 uv = gl_FragCoord.xy / texSize;
+  vec4 p = texture(posTex, uv);
+  vec4 v = texture(velTex, uv);
+  float r = length(p.xyz);
+  // Recycle: consumed by the hole or ejected. Individual recycling keeps the
+  // population constant - no fade waves.
+  if (r < ${R_IN.toFixed(1)} * 0.9 || r > ${(R_FIELD * 1.9).toFixed(1)}) {
+    uint seed = uint(gl_FragCoord.x) | (uint(gl_FragCoord.y) << 12u) ^ uint(frame * 9781.0);
+    seedDisk(ufrom(hashu(seed)), ufrom(hashu(seed ^ 0x9E3779B9u)),
+             ufrom(hashu(seed + 0x85EBCA6Bu)), ufrom(hashu(seed ^ 0xC2B2AE35u)));
+    return;
+  }
+  // Symplectic Euler (kick then drift): bounded energy drift => stable orbits
+  vec3 a = -${GM.toFixed(1)} * p.xyz / (r * r * r);
+  vec3 nv = v.xyz + a * dt;
+  nv.y *= (1.0 - min(1.0, 1.5 * dt));         // settle toward the disk plane
+  vec3 np = p.xyz + nv * dt;
+  outPos = vec4(np, p.a);
+  outVel = vec4(nv, 0.0);
+}`;
+
+// ---------------- stars: one device pixel each, placed where its light appears
+const VS_STARS = `#version 300 es
+precision highp float;
+precision highp int;  // uint hash math needs 32-bit ints (mediump default = mobile breakage)
+uniform highp sampler2D posTex; uniform highp sampler2D velTex; uniform highp sampler2D lensTex;
+uniform vec2 texSize; uniform vec2 resolution; uniform vec3 camPos; uniform mat3 cameraMatrix;
+uniform float glow; uniform float exposure; uniform int image;   // 0 = direct image, 1 = round the far side
+uniform int luminet; uniform float rsLight; uniform float starPx;
+uniform int tempColour; uniform float tPeak; uniform highp sampler2D bbTex;
+out vec3 vColor;
+const float PI = 3.14159265359;
+uint hashu(uint x){
+  x = ((x >> 16u) ^ x) * 0x7feb352du;
+  x = ((x >> 15u) ^ x) * 0x846ca68bu;
+  x = (x >> 16u) ^ x;
+  return x;
+}
+float ufrom(uint x){ return float(x) * (1.0 / 4294967296.0); }
+// Bilinear table read (done by hand: float linear filtering is optional in WebGL2)
+float lensAt(int part, float u, float r) {
+  float x = clamp(u, 0.0, 1.0) * float(${LUT_W - 1});
+  float y = clamp(log(r / ${R_LO.toFixed(1)}) / log(${(R_HI / R_LO).toFixed(6)}), 0.0, 1.0) * float(${LUT_H - 1});
+  int x0 = min(int(x), ${LUT_W - 2}), y0 = min(int(y), ${LUT_H - 2});
+  float fx = x - float(x0), fy = y - float(y0);
+  x0 += part * ${LUT_W};
+  return mix(mix(texelFetch(lensTex, ivec2(x0, y0), 0).r,     texelFetch(lensTex, ivec2(x0 + 1, y0), 0).r, fx),
+             mix(texelFetch(lensTex, ivec2(x0, y0 + 1), 0).r, texelFetch(lensTex, ivec2(x0 + 1, y0 + 1), 0).r, fx), fy);
+}
+// Page & Thorne disk emission, 1.0 at its brightest radius
+float diskFlux(float x) {
+  float q = sqrt(x);
+  float f = q - 2.4494897 + 0.8660254 * log((q + 1.7320508) * 0.7174389 / ((q - 1.7320508) * 4.1815406));
+  return max(f, 0.0) / ((x - 3.0) * x * x * q) / ${FLUX_PEAK.toExponential(8)};
+}
+void cull() { gl_Position = vec4(3.0, 3.0, 3.0, 1.0); vColor = vec3(0.0); }
+void main() {
+  gl_PointSize = starPx;   // ~1 CSS pixel on any screen
+  ivec2 tc = ivec2(gl_VertexID % int(texSize.x), gl_VertexID / int(texSize.x));
+  vec4 p = texelFetch(posTex, tc, 0);
+  vec3 v = texelFetch(velTex, tc, 0).xyz;
+  float rxz = length(p.xz);
+  float r = length(p.xyz);
+  if (p.a < 0.5 || rxz < ${R_LO.toFixed(1)} || rxz > ${R_FIELD.toFixed(1)}) { cull(); return; }
+
+  // Light paths stay in the plane through camera, hole and star: solve in 2D
+  float D = length(camPos);
+  vec3 c = camPos / D;
+  vec3 s = p.xyz / r;
+  float cosPhi = clamp(dot(c, s), -1.0, 1.0);
+  vec3 side = s - c * cosPhi;
+  float sinPhi = length(side);
+  side = sinPhi > 1e-6 ? side / sinPhi : vec3(0.0, 1.0, 0.0);
+  float phi = atan(sinPhi, cosPhi);                     // 0 = in front, PI = behind
+  float flatA = atan(r * sinPhi, D - r * cosPhi);       // viewing angle with no gravity
+
+  float alpha, weight = 1.0;
+  float d2 = r * r + D * D - 2.0 * r * D * cosPhi;      // straight-line distance^2
+  float spread = 0.0;     // solid angle the image covers, per unit of source area
+  if (image == 0) {
+    float u = phi / PI;
+    float bend = lensAt(0, u, r);                       // table holds the deflection
+    alpha = flatA + bend;
+    if (luminet == 1) {
+      float h = u < 0.5 ? 1.0 / ${LUT_W - 1}.0 : -1.0 / ${LUT_W - 1}.0;
+      float dAdr = D * sinPhi / d2 + (bend - lensAt(0, u, r / 1.03)) / (r - r / 1.03);
+      float dAdphi = r * (D * cosPhi - r) / d2 + (lensAt(0, u + h, r) - bend) / (h * PI);
+      spread = length(vec2(dAdr, dAdphi / r)) * sin(alpha) / max(r * sinPhi, 1e-4);
+    }
+  } else {
+    float u = (PI - phi) / PI;                          // path angle 2PI - phi
+    alpha = lensAt(1, u, r);
+    side = -side;
+    // Far-side images are squeezed into a thin ring: dim by the squeeze factor
+    // (lensed vs straight-line magnification). Even very faint ones are kept:
+    // together they make the thin inner arc.
+    float h = u < 0.5 ? 1.0 / ${LUT_W - 1}.0 : -1.0 / ${LUT_W - 1}.0;
+    float dAdr = (alpha - lensAt(1, u, r / 1.03)) / (r - r / 1.03);
+    float dAdphi = (lensAt(1, u + h, r) - alpha) / (h * PI);
+    spread = length(vec2(dAdr, dAdphi / r)) * sin(alpha) / max(r * sinPhi, 1e-4);
+    weight = min(spread * d2, 1.0);
+    // On the way this light crosses the disk plane once, at path angle PI - phi.
+    // The disk is opaque (as in Luminet's model): if that crossing is on the disk
+    // the light never arrives. It survives inside the inner edge, giving the thin arc.
+    float px = PI - phi;
+    float inner = atan(${R_IN.toFixed(1)} * sin(px), D - ${R_IN.toFixed(1)} * cos(px)) + lensAt(0, px / PI, ${R_IN.toFixed(1)});
+    float outer = atan(${R_FIELD.toFixed(1)} * sin(px), D - ${R_FIELD.toFixed(1)} * cos(px)) + lensAt(0, px / PI, ${R_FIELD.toFixed(1)});
+    if (alpha > inner && alpha < outer) { cull(); return; }
+  }
+
+  // Incoming direction at the camera -> screen (world to camera axes)
+  vec3 dir = -c * cos(alpha) + side * sin(alpha);
+  vec3 q = cameraMatrix * dir;
+  if (q.z > -0.01) { cull(); return; }
+  vec2 uv = q.xy / -q.z;
+  gl_Position = vec4(2.0 * uv.x * resolution.y / resolution.x, 2.0 * uv.y, 0.0, 1.0);
+
+  if (luminet == 1) {
+    // Equal dots; brightness is shown by HOW MANY there are (Luminet drew it so).
+    // Wanted dots per pixel = g^4 * disk emission, g = observed/emitted frequency.
+    float b = D * sin(alpha) / sqrt(1.0 - rsLight / D); // photon impact parameter
+    float lambda = b * normalize(cross(dir, camPos)).y; // its angular momentum about the disk axis
+    float g = sqrt(max(1.0 - 3.0 / rxz, 0.0)) / max(1.0 - lambda / (rxz * sqrt(rxz)), 0.05);
+    float wanted = 0.42 * glow * diskFlux(max(rxz, 6.0)) * g * g * g * g;
+    // how many stars land on this pixel: star density, tilt of the disk, lensing
+    float sinPsi = min(1.0, b * sqrt(max(1.0 - rsLight / r, 0.0)) / r);
+    float cosInc = sinPsi * abs(cross(normalize(cross(c, side)), s).y);
+    float density = texSize.x * texSize.y / (6.2831853 * rxz * rxz * ${Math.log(R_FIELD / R_IN).toFixed(6)});
+    float perPixel = density / max(cosInc * spread * resolution.y * resolution.y, 1e-12);
+    float keep = wanted / perPixel;
+    uint salt = image == 0 ? 0x51ED27u : 0x7C3A91u;
+    if (ufrom(hashu(uint(tc.x) | (uint(tc.y) << 12u) ^ salt)) >= keep) { cull(); return; }
+    vec3 tint = mix(vec3(1.0, 0.45, 0.12), vec3(1.0, 0.97, 0.90), clamp(1.0 - (rxz - 6.0) / 12.0, 0.0, 1.0));
+    tint /= dot(tint, vec3(0.299, 0.587, 0.114));       // used by Black & White
+    if (tempColour == 1) {
+      // disk temperature goes as emission^(1/4); a shifted glow looks like T * g
+      float T = tPeak * pow(diskFlux(max(rxz, 6.0)), 0.25) * g;
+      float x = clamp(log(max(T, 1.0) / ${BB_LO.toFixed(1)}) / ${Math.log(BB_HI / BB_LO).toFixed(6)}, 0.0, 1.0);
+      tint = textureLod(bbTex, vec2((x * ${BB_N - 1}.0 + 0.5) / ${BB_N}.0, 0.5), 0.0).rgb;
+    }
+    vColor = tint * 0.8 * clamp(keep, 1.0, 1.25) / (starPx * starPx);
+    return;
+  }
+
+  float temp = clamp(1.0 - (rxz - ${R_IN.toFixed(1)}) / (${R_OUT.toFixed(1)} - ${R_IN.toFixed(1)}), 0.0, 1.0);
+  // Surface-brightness falloff: full in the bright disk, sparse halo outside
+  float dens = max(0.2, pow(min(1.0, ${R_OUT.toFixed(1)} / max(rxz, 0.001)), 2.2));
+  // Relativistic Doppler beaming from the star's ACTUAL velocity vs the camera.
+  // (divisor tuned to the GM=2 orbital speed scale)
+  vec3 toCam = normalize(camPos - p.xyz);
+  float beam = pow(clamp(1.0 + dot(v, toCam) / 0.25, 0.45, 2.0), 2.5);
+  // Gravitational redshift dims light climbing out near the horizon
+  float shift = sqrt(max(0.05, 1.0 - ${RS.toFixed(1)} / max(r, ${RS.toFixed(1)} * 1.02)));
+  float tw = 0.65 + 0.35 * ufrom(hashu(uint(tc.x) | (uint(tc.y) << 12u) ^ 0xA53AE9u));  // per-star luminosity
+  float L = glow * exposure * (0.22 + temp) * beam * shift * tw * dens * 2.2 * weight;
+  vColor = mix(vec3(1.0, 0.45, 0.12), vec3(1.0, 0.97, 0.90), temp) * L / (starPx * starPx);
+}`,
+FS_STARS = `#version 300 es
+precision highp float;
+in vec3 vColor; out vec4 o;
+void main() { o = vec4(vColor, 1.0); }`;
+
+// ---------------- tone map: strictly 1 buffer pixel -> 1 screen pixel, no filtering
+const FS_TONE = `#version 300 es
+precision highp float;
+uniform highp sampler2D hdrTex; uniform float pointillist; uniform int luminet; uniform int tempColour;
+out vec4 fragColor;
+void main() {
+  vec3 color = texelFetch(hdrTex, ivec2(gl_FragCoord.xy), 0).rgb;
+  if (tempColour == 1) {
+    float m = max(color.r, max(color.g, color.b));
+    color = m > 0.0 ? pow(color / m, vec3(1.0 / 2.2)) * min(m, 1.0) : vec3(0.0);
+  } else if (luminet == 1) color = min(color, vec3(1.0));
+  else color = pow(color / (color + vec3(1.0)), vec3(0.45));
+  // B&W mode: pure white stars, no colour cast
+  if (pointillist > 0.5) color = vec3(dot(color, vec3(0.299, 0.587, 0.114)));
+  fragColor = vec4(color, 1.0);
+}`;
+
+// ---------------- GL resources
+const progSeed = program(VS_FULL, FS_SEED);
+const progSim  = program(VS_FULL, FS_SIM);
+const progStars = program(VS_STARS, FS_STARS);
+const progTone = program(VS_FULL, FS_TONE);
+// Cache uniform locations once (GL lookup per frame adds up on phones)
+function uc(prog, ...names) {
+  const o = {};
+  for (const n of names) o[n] = gl.getUniformLocation(prog, n);
+  return o;
+}
+const uSim = uc(progSim, 'posTex', 'velTex', 'texSize', 'dt', 'frame');
+const uStars = uc(progStars, 'posTex', 'velTex', 'lensTex', 'texSize', 'resolution', 'camPos', 'cameraMatrix', 'glow', 'exposure', 'image', 'luminet', 'rsLight', 'starPx', 'tempColour', 'tPeak', 'bbTex');
+const uTone = uc(progTone, 'hdrTex', 'pointillist', 'luminet', 'tempColour');
+
+const RGBA = hasFloat ? gl.RGBA32F : gl.RGBA16F;
+const TYPE = hasFloat ? gl.FLOAT : gl.HALF_FLOAT;
+if (!hasFloat) console.warn('EXT_color_buffer_float missing - falling back to half float');
+
+function makeStateTex() {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, RGBA, simRes, simRes, 0, gl.RGBA, TYPE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+function makeStateFBO(posTex, velTex) {
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, posTex, 0);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, velTex, 0);
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+  return fbo;
+}
+// ---------------- HDR frame buffer, always exactly the canvas size
+const hdrTex = gl.createTexture(), hdrFBO = gl.createFramebuffer();
+function sizeHDR(w, h) {
+  gl.bindTexture(gl.TEXTURE_2D, hdrTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, hdrFBO);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, hdrTex, 0);
+}
+
+// ---------------- blackbody colour table (log temperature)
+const bbTex = gl.createTexture();
+{
+  const data = new Float32Array(BB_N * 4);
+  for (let i = 0; i < BB_N; i++) data.set([...blackbodyRGB(BB_LO * Math.pow(BB_HI / BB_LO, i / (BB_N - 1))), 1], i * 4);
+  gl.bindTexture(gl.TEXTURE_2D, bbTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, BB_N, 1, 0, gl.RGBA, gl.FLOAT, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
+
+// ---------------- lensing table: trace photons from the camera, then invert
+const lensTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, lensTex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, LUT_W * 2, LUT_H, 0, gl.RED, gl.FLOAT, null);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+
+const lutData = new Float32Array(LUT_W * 2 * LUT_H);
+const lutRadius = Float64Array.from({ length: LUT_H }, (_, k) => R_LO * Math.pow(R_HI / R_LO, k / (LUT_H - 1)));
+// path angle for each column: 0..PI (direct), then PI..2PI (far side)
+const lutPhi = Float64Array.from({ length: LUT_W * 2 }, (_, j) =>
+  j < LUT_W ? Math.max(1e-3, Math.PI * j / (LUT_W - 1)) : Math.PI * (1 + (j - LUT_W) / (LUT_W - 1)));
+let lutD = -1, lutK = -1;
+const radScratch = new Float64Array(512 * LUT_W * 2);   // room for 512 rays (445 used)
+
+// Exact Schwarzschild light paths. With u = 1/r and phi the angle round the hole:
+//     d2u/dphi2 = -u + 1.5 * rs * u^2
+// alpha is the viewing angle from the hole's direction, as measured by a static
+// camera at distance D. The Lensing slider scales rs (1.0 = physically correct).
+function buildLens(D, k) {
+  const rs = RS * k;
+  // edge of the shadow: impact parameter (3*sqrt(3)/2) rs
+  const crit = Math.asin(Math.min(1, 1.5 * Math.sqrt(3) * rs * Math.sqrt(1 - rs / D) / D));
+  // ray fan: even spread, bunched where paths change fastest
+  const angles = [];
+  for (let i = 0; i <= 256; i++) angles.push(Math.PI * i / 256);
+  for (let i = 0; i < 70; i++) {
+    const t = Math.pow(10, -6 + 6 * i / 70);
+    angles.push(crit - crit * t, crit + (Math.PI - crit) * t);
+  }
+  for (let i = 0; i < 24; i++) { const t = Math.pow(10, -5 + 3 * i / 24); angles.push(t, Math.PI - t); }
+  angles.sort((a, b) => a - b);
+
+  // forward pass: radius of every ray at every table column
+  const W = LUT_W * 2, N = angles.length;
+  const rad = radScratch;
+  for (let i = 0; i < N; i++) {
+    const a = angles[i];
+    let u = 1 / D, phi = 0, j = 0;
+    // dead straight inwards / outwards never leaves phi = 0
+    let end = a < 1e-9 ? 0 : (a > Math.PI - 1e-9 ? Infinity : null);
+    let w = end === null ? u * Math.cos(a) / Math.sin(a) * Math.sqrt(1 - rs * u) : 0;   // du/dphi
+    for (; j < W && end === null; j++) {
+      const span = lutPhi[j] - phi;
+      const n = Math.max(1, Math.ceil(Math.max(Math.abs(w), 1) * span / 0.02));
+      const h = span / n;
+      for (let m = 0; m < n && end === null; m++) {       // velocity Verlet
+        const acc = 1.5 * rs * u * u - u;
+        u += w * h + 0.5 * acc * h * h;
+        if (u >= 1 / rs) end = 0;                          // fell in
+        else if (u <= 0) end = Infinity;                   // gone to infinity
+        else w += 0.5 * (acc + 1.5 * rs * u * u - u) * h;
+      }
+      if (end !== null) break;
+      phi = lutPhi[j];
+      rad[i * W + j] = 1 / u;
+    }
+    for (; j < W; j++) rad[i * W + j] = end;
+  }
+
+  // inverse pass: for each (path angle, radius), which launch angle gets there?
+  // Interpolating between neighbouring rays has to be done on a quantity that is
+  // close to a straight line, or star density jumps at every ray (visible rings):
+  //   direct image - the BENDING (launch angle minus straight-line angle)
+  //   far side     - the launch angle against 1/r
+  for (let j = 0; j < W; j++) {
+    const direct = j < LUT_W;
+    const cs = Math.cos(lutPhi[j]), sn = Math.sin(lutPhi[j]);
+    let i = 0, prevR = 0, prevA = 0;
+    for (let row = 0; row < LUT_H; row++) {
+      const r = lutRadius[row];
+      while (i < N - 1 && Math.max(prevR, rad[i * W + j]) < r) {
+        prevR = Math.max(prevR, rad[i * W + j]); prevA = angles[i]; i++;
+      }
+      const nextR = Math.max(prevR, rad[i * W + j]), nextA = angles[i];
+      const between = prevR > 0 && nextR > prevR && nextR < Infinity;
+      let value;
+      if (direct) {
+        const a = prevR > 0 ? prevA - Math.atan2(prevR * sn, D - prevR * cs) : null;
+        const b = nextR > 0 && nextR < Infinity ? nextA - Math.atan2(nextR * sn, D - nextR * cs) : null;
+        if (between) value = a + (b - a) * Math.min(1, Math.max(0, (r - prevR) / (nextR - prevR)));
+        else value = b !== null ? b : (a !== null ? a : nextA - Math.atan2(r * sn, D - r * cs));
+      } else {
+        value = nextA;
+        if (prevR > 0 && nextR > prevR)
+          value = prevA + (nextA - prevA) * Math.min(1, Math.max(0, (1 / prevR - 1 / r) / (1 / prevR - 1 / nextR)));
+      }
+      lutData[row * W + j] = value;
+    }
+  }
+  gl.bindTexture(gl.TEXTURE_2D, lensTex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, LUT_H, gl.RED, gl.FLOAT, lutData);
+  lutD = D; lutK = k;
+}
+
+let posA, posB, velA, velB, fboAB, fboBA;
+let readA = true, frameNo = 0;
+function initParticles() {
+  // (re)allocate ping-pong state
+  [posA,posB,velA,velB].forEach(o => o && gl.deleteTexture(o));
+  [fboAB,fboBA].forEach(o => o && gl.deleteFramebuffer(o));
+  posA = makeStateTex(); posB = makeStateTex();
+  velA = makeStateTex(); velB = makeStateTex();
+  fboAB = makeStateFBO(posB, velB);   // read A -> write B
+  fboBA = makeStateFBO(posA, velA);   // read B -> write A
+  // seed into the B buffers; the sim then reads B first
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fboAB);
+  gl.viewport(0, 0, simRes, simRes);
+  gl.useProgram(progSeed);
+  gl.uniform2f(gl.getUniformLocation(progSeed, 'texSize'), simRes, simRes);
+  gl.uniform1f(gl.getUniformLocation(progSeed, 'frame'), Math.random() * 1000);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  readA = false;
+}
+
+// Canvas buffer == physical screen pixels, so a 1px point stays a 1px point.
+// Any scaling by the browser is what turns dots into soft squares.
+const maxRB = Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096,
+                       gl.getParameter(gl.MAX_TEXTURE_SIZE));
+let exactSize = null;   // reported by the browser where supported
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  let w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  // trust the exact figure only if it agrees with the estimate to within rounding
+  // (some environments report CSS px here; the guard rejects those and keeps
+  // the clientWidth*dpr estimate, which is correct device pixels)
+  if (exactSize && Math.abs(exactSize[0] - w) <= 2 && Math.abs(exactSize[1] - h) <= 2) [w, h] = exactSize;
+  const over = Math.max(w, h) / maxRB;            // stay within GL buffer limits
+  if (over > 1) { w = Math.floor(w / over); h = Math.floor(h / over); }
+  w = Math.max(2, w); h = Math.max(2, h);
+  if (canvas.width === w && canvas.height === h) return;
+  canvas.width = w; canvas.height = h;
+  sizeHDR(w, h);
+}
+const observer = new ResizeObserver(entries => {
+  const box = entries[0].devicePixelContentBoxSize;
+  exactSize = box ? [box[0].inlineSize, box[0].blockSize] : null;
+  resize();
+});
+try { observer.observe(canvas, { box: 'device-pixel-content-box' }); }
+catch (e) { observer.observe(canvas); }           // Safari
+addEventListener('resize', resize);
+canvas.width = canvas.height = 0;
+resize();
+initParticles();
+
+// ---------------- camera + controls (same scheme as the lensing page)
+let dragging = false, px = 0, py = 0;
+canvas.addEventListener('mousedown', () => { dragging = true; setCam(false); });
+addEventListener('mousemove', e => {
+  if (!dragging) return;
+  camAngle += (e.clientX - px) * 0.01;
+  camHeight = Math.max(-15, Math.min(15, camHeight + (e.clientY - py) * 0.1));
+  px = e.clientX; py = e.clientY;
+});
+addEventListener('mouseup', () => dragging = false);
+// Touch: one finger drags the camera, two fingers pinch to zoom
+let pinchDist = 0;
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  setCam(false);
+  if (e.touches.length === 1) {
+    dragging = true; px = e.touches[0].clientX; py = e.touches[0].clientY;
+  } else if (e.touches.length === 2) {
+    dragging = false;
+    pinchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
+                           e.touches[0].clientY - e.touches[1].clientY);
+  }
+}, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  if (e.touches.length === 1 && dragging) {
+    camAngle += (e.touches[0].clientX - px) * 0.01;
+    camHeight = Math.max(-15, Math.min(15, camHeight + (e.touches[0].clientY - py) * 0.1));
+    px = e.touches[0].clientX; py = e.touches[0].clientY;
+  } else if (e.touches.length === 2) {
+    const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
+                         e.touches[0].clientY - e.touches[1].clientY);
+    camDist = Math.max(10, Math.min(60, camDist + (pinchDist - d) * 0.08));
+    pinchDist = d;
+  }
+}, { passive: false });
+canvas.addEventListener('touchend', e => { if (e.touches.length === 0) dragging = false; });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  camDist = Math.max(10, Math.min(60, camDist + e.deltaY * 0.03));
+}, { passive: false });
+addEventListener('keydown', e => {
+  if (e.key === 'c' || e.key === 'C') setCam(!autoCamera);
+  if (e.key === 'p' || e.key === 'P') setBW(!bwMode);
+  if (e.key === 'l' || e.key === 'L') setLum(!luminet);
+  if (e.key === 'h' || e.key === 'H') togglePanel();
+});
+document.getElementById('btnCin').addEventListener('click', () => setCam(!autoCamera));
+document.getElementById('btnBW').addEventListener('click', () => setBW(!bwMode));
+document.getElementById('btnLum').addEventListener('click', () => setLum(!luminet));
+document.getElementById('btnReset').addEventListener('click', () => {
+  camAngle = 0.9; camDist = 32; camHeight = 5; setCam(true);
+});
+document.getElementById('speed').addEventListener('input', e => {
+  speedScale = +e.target.value;
+  document.getElementById('speedValue').textContent = speedScale.toFixed(1);
+});
+document.getElementById('glow').addEventListener('input', e => {
+  glowScale = +e.target.value;
+  document.getElementById('glowValue').textContent = glowScale.toFixed(1);
+});
+document.getElementById('lens').addEventListener('input', e => {
+  lensK = +e.target.value;
+  document.getElementById('lensValue').textContent = lensK.toFixed(1);
+});
+document.getElementById('temp').addEventListener('input', e => {
+  tPeak = sliderToKelvin(+e.target.value);
+  document.getElementById('tempValue').textContent = tPeak.toLocaleString('en-GB');
+});
+function showTempRow() {
+    document.getElementById('tempRow').style.display = luminet ? 'block' : 'none';
+    document.getElementById('temp').disabled = !!bwMode;
+    document.getElementById('tempHint').textContent = bwMode ? ' (turn off Black & White)' : '';
+}
+showTempRow();   // reflect the default mode (Luminet on, colour temperature visible)
+document.getElementById('count').addEventListener('change', e => {
+  simRes = +e.target.value;
+  document.getElementById('countValue').textContent = (simRes * simRes).toLocaleString();
+  initParticles();
+});
+// Star count defaults to 1M on every device (phones measured 60 fps at 1024^2).
+// Collapse the control box (and the help text) down to a small "Controls" tab
+function togglePanel() {
+  const shut = document.getElementById('controls').classList.toggle('collapsed');
+  document.body.classList.toggle('collapsed', shut);
+  document.getElementById('btnPanel').setAttribute('aria-expanded', String(!shut));
+  document.getElementById('panelTitle').textContent = shut ? 'Controls' : '1M+ simulated star dots';
+  document.getElementById('panelArrow').textContent = shut ? '▼' : '▲';
+}
+document.getElementById('btnPanel').addEventListener('click', togglePanel);
+function setCam(auto) {
+  autoCamera = auto;
+  const b = document.getElementById('btnCin');
+  b.classList.toggle('active', auto); b.classList.toggle('dim', !auto);
+}
+function setLum(on) {
+  luminet = on;
+  const b = document.getElementById('btnLum');
+  b.classList.toggle('active', on); b.classList.toggle('dim', !on);
+  showTempRow();
+}
+function setBW(bw) {
+  bwMode = bw ? 1 : 0;
+  const b = document.getElementById('btnBW');
+  b.classList.toggle('active', bw); b.classList.toggle('dim', !bw);
+  showTempRow();
+}
+
+// ---------------- frame loop
+let lastFrame = performance.now(), lastFps = performance.now(), frames = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min((now - lastFrame) / 1000, 0.1);
+  lastFrame = now;
+  simTime += dt * speedScale;
+
+  if (autoCamera) {
+    camAngle += dt * 0.12 * speedScale;
+    camHeight += (Math.sin(simTime * 0.08) * 4 + 3 - camHeight) * 0.02;
+  }
+  const cx = Math.cos(camAngle) * camDist, cz = Math.sin(camAngle) * camDist;
+
+  // --- 1. physics: single step is stable at the current slow pace
+  const h = Math.min(dt * speedScale, 0.04);
+  if (h > 0) {
+    const readPos = readA ? posA : posB, readVel = readA ? velA : velB;
+    const target = readA ? fboAB : fboBA;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+    gl.viewport(0, 0, simRes, simRes);
+    gl.disable(gl.BLEND);
+    gl.useProgram(progSim);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, readPos);
+    gl.uniform1i(uSim.posTex, 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, readVel);
+    gl.uniform1i(uSim.velTex, 1);
+    gl.uniform2f(uSim.texSize, simRes, simRes);
+    gl.uniform1f(uSim.dt, h);
+    gl.uniform1f(uSim.frame, frameNo * 1.37);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    readA = !readA;
+  }
+
+  // --- 2. lensing table: rebuild when camera distance or lens strength change
+  const D = Math.hypot(camDist, camHeight);
+  if (Math.abs(D - lutD) > 0.04 || lensK !== lutK) buildLens(D, lensK);
+
+  // camera basis
+  const fv = [-cx, -camHeight, -cz];
+  const fl = Math.hypot(...fv); fv[0] /= fl; fv[1] /= fl; fv[2] /= fl;
+  let rt = [-fv[2], 0, fv[0]];
+  const rl = Math.hypot(...rt) || 1; rt = rt.map(v => v / rl);
+  const up = [rt[1]*fv[2]-rt[2]*fv[1], rt[2]*fv[0]-rt[0]*fv[2], rt[0]*fv[1]-rt[1]*fv[0]];
+
+  // --- 3. draw every star as a single pixel, light adding up in the HDR buffer
+  gl.bindFramebuffer(gl.FRAMEBUFFER, hdrFBO);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE);          // additive
+  gl.useProgram(progStars);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, readA ? posA : posB);
+  gl.uniform1i(uStars.posTex, 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, readA ? velA : velB);
+  gl.uniform1i(uStars.velTex, 1);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, lensTex);
+  gl.uniform1i(uStars.lensTex, 2);
+  gl.uniform2f(uStars.texSize, simRes, simRes);
+  gl.uniform2f(uStars.resolution, canvas.width, canvas.height);
+  gl.uniform3f(uStars.camPos, cx, camHeight, cz);
+  gl.uniformMatrix3fv(uStars.cameraMatrix, false, [
+    rt[0], up[0], -fv[0],
+    rt[1], up[1], -fv[1],
+    rt[2], up[2], -fv[2],
+  ]);
+  gl.uniform1f(uStars.glow, glowScale);
+  gl.uniform1f(uStars.starPx, STAR_PX);
+  gl.uniform1i(uStars.luminet, luminet ? 1 : 0);
+  gl.uniform1f(uStars.rsLight, RS * lensK);
+  const tempColour = luminet && !bwMode ? 1 : 0;
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, bbTex);
+  gl.uniform1i(uStars.bbTex, 3);
+  gl.uniform1i(uStars.tempColour, tempColour);
+  gl.uniform1f(uStars.tPeak, tPeak);
+  // many stars per screen pixel -> dim each one, so the disk keeps its grain
+  gl.uniform1f(uStars.exposure, Math.max(0.12, Math.min(2.0, 0.6 * canvas.width * canvas.height / (simRes * simRes))));
+  for (let image = 0; image < 2; image++) {
+    gl.uniform1i(uStars.image, image);
+    gl.drawArrays(gl.POINTS, 0, simRes * simRes);
+  }
+  gl.disable(gl.BLEND);
+
+  // --- 4. tone map to the screen
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.useProgram(progTone);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, hdrTex);
+  gl.uniform1i(uTone.hdrTex, 0);
+  gl.uniform1f(uTone.pointillist, bwMode);
+  gl.uniform1i(uTone.luminet, luminet ? 1 : 0);
+  gl.uniform1i(uTone.tempColour, tempColour);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  frameNo++;
+  frames++;
+  if (now - lastFps >= 1000) {
+    const fps = Math.round(frames * 1000 / (now - lastFps));
+    document.getElementById('fpsValue').textContent = fps;
+    frames = 0; lastFps = now;
+  }
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

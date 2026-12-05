@@ -29,7 +29,7 @@ app = Flask(__name__)
 # Cache-buster appended to the stylesheet URL as ?v=. Bump this whenever
 # static/styles/main.css changes so browsers (notably Chrome on Android,
 # which aggressively reuses cached CSS on reload) fetch the new file.
-CSS_VERSION = "11"
+CSS_VERSION = "12"
 app.jinja_env.globals["css_version"] = CSS_VERSION
 
 FONT_PATH = "https://fonts.googleapis.com/css?family=Electrolize|Libre+Barcode+39+Text&display=swap"
@@ -503,6 +503,23 @@ def projects(project: str) -> ResponseReturnValue:
         print(f"project {project} not found in {os.listdir('templates/projects')}")
         return page_not_found(project, " not found")
     return render_template("projects/" + project, font_path=FONT_PATH)
+
+
+@app.route("/projects/void/app")
+def void_app() -> ResponseReturnValue:
+    """Serve the raw Void black hole simulation for the page's iframe.
+
+    The simulation is a self-contained WebGL2 HTML file (all physics, shaders
+    and controls inline), so it is served straight from disk instead of
+    through Jinja. The wrapper page at /projects/void shows it alongside the
+    site navigation; the iframe keeps its scripts and canvas away from the
+    site's global stylesheet rules.
+    """
+    return send_from_directory(
+        os.path.join(app.root_path, "pages"),
+        "void.html",
+        max_age=300,
+    )
 
 
 def tithe_key_ok() -> bool:
