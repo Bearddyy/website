@@ -52,8 +52,8 @@
   <button id="btnLum" class="active">Luminet</button>
   <button id="btnReset" class="dim">Reset</button>
   <div class="cg" id="tempRow" style="display:none;margin:10px 0 0">
-    <label>Disk temperature: <span id="tempValue">5,400</span> K<span id="tempHint"></span></label>
-    <input type="range" id="temp" min="0" max="1" step="0.005" value="0.17"></div>
+    <label>Disk temperature: <span id="tempValue">3,600</span> K<span id="tempHint"></span></label>
+    <input type="range" id="temp" min="0" max="1" step="0.005" value="0.05"></div>
   </div>
 </div>
 <div id="info"><strong>Controls:</strong><br>Drag: rotate · Scroll: zoom<br>P: colour / B&amp;W · C: camera mode · L: Luminet · H: hide controls<br>Every dot is a simulated star with its own orbit</div>
@@ -101,7 +101,7 @@ let luminet = true;
 
 // Peak disk temperature in kelvin; the slider runs logarithmically 3,000 - 100,000
 const sliderToKelvin = v => Math.round(3000 * Math.pow(100000 / 3000, v) / 100) * 100;
-let tPeak = sliderToKelvin(0.17);   // 5,400 K
+let tPeak = sliderToKelvin(0.05);   // 3,600 K
 const BB_LO = 800, BB_HI = 1e6, BB_N = 256;
 // Colour of a glowing body at T kelvin: Planck spectrum seen through the CIE 1931
 // colour-matching curves (Wyman et al. 2013 fit) -> linear sRGB, brightest channel = 1
